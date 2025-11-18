@@ -1,0 +1,105 @@
+{
+  "scopeName": "source.glsl-webgl2",
+  "name": "GLSL WebGL2",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#preprocessor" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#numbers" },
+    { "include": "#functions" },
+    { "include": "#variables" },
+    { "include": "#strings" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.glsl",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.glsl",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "preprocessor": {
+      "patterns": [
+        {
+          "name": "meta.preprocessor.glsl",
+          "match": "^\\s*#\\s*(version|define|undef|if|ifdef|ifndef|else|elif|endif|error|pragma|extension|line|include)\\b.*$"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.glsl",
+          "match": "\\b(if|else|for|while|do|switch|case|default|break|continue|return|discard)\\b"
+        },
+        {
+          "name": "storage.modifier.glsl",
+          "match": "\\b(const|in|out|inout|uniform|buffer|shared|attribute|varying|flat|smooth|noperspective|centroid|sample)\\b"
+        },
+        {
+          "name": "keyword.other.layout.glsl",
+          "match": "\\b(layout)\\b"
+        },
+        {
+          "name": "keyword.other.precision.glsl",
+          "match": "\\b(lowp|mediump|highp|precision)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.glsl",
+          "match": "\\b(void|bool|int|uint|float|double|bvec[234]?|ivec[234]?|uvec[234]?|vec[234]?|dvec[234]?|mat[234](x[234])?|sampler[23]D|samplerCube|sampler2DArray|isampler2D|usampler2D|sampler2DShadow|samplerCubeShadow|sampler3DShadow)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.glsl",
+          "match": "\\b((0x[0-9A-Fa-f]+)|(\\d+\\.\\d*|\\d*\\.\\d+|\\d+)([eE][+-]?\\d+)?)\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.glsl",
+          "match": "\\b(radians|degrees|sin|cos|tan|asin|acos|atan|pow|exp|log|exp2|log2|sqrt|inversesqrt|abs|sign|floor|trunc|round|roundEven|ceil|fract|mod|min|max|clamp|mix|step|smoothstep|length|distance|dot|cross|normalize|faceforward|reflect|refract|matrixCompMult|lessThan|lessThanEqual|greaterThan|greaterThanEqual|equal|notEqual|any|all|not|texture|textureProj|textureLod|textureGrad|texelFetch|imageLoad|imageStore|imageSize)\\b"
+        }
+      ]
+    },
+    "variables": {
+      "patterns": [
+        {
+          "name": "variable.language.builtin.glsl",
+          "match": "\\b(gl_Position|gl_FragCoord|gl_FragColor|gl_FrontFacing|gl_PointSize|gl_InstanceID|gl_VertexID|gl_FragDepth|gl_GlobalInvocationID|gl_LocalInvocationID|gl_WorkGroupID|gl_WorkGroupSize)\\b"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.glsl",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.glsl",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "uuid": "f1d0a3b8-a888-4150-8f3e-111111111111"
+}
