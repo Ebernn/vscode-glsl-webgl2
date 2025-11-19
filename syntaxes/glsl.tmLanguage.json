@@ -1,15 +1,23 @@
 {
   "scopeName": "source.glsl-webgl2",
   "name": "GLSL WebGL2",
+  "fileTypes": ["glsl", "vert", "frag", "vs", "fs"],
   "patterns": [
     { "include": "#comments" },
     { "include": "#preprocessor" },
     { "include": "#keywords" },
     { "include": "#types" },
+    { "include": "#qualifiers" },
+    { "include": "#builtins" },
     { "include": "#numbers" },
-    { "include": "#functions" },
-    { "include": "#variables" },
-    { "include": "#strings" }
+    { "include": "#strings" },
+    {
+      "match": "\\b(?!if\\b|else\\b|for\\b|while\\b|do\\b|switch\\b|return\\b|discard\\b)([_a-zA-Z][_a-zA-Z0-9]*)\\s*(\\()",
+      "captures": {
+        "1": { "name": "entity.name.function.glsl" },
+        "2": { "name": "punctuation.definition.parameters.begin.glsl" }
+      }
+    }
   ],
   "repository": {
     "comments": {
@@ -40,16 +48,28 @@
           "match": "\\b(if|else|for|while|do|switch|case|default|break|continue|return|discard)\\b"
         },
         {
+          "name": "constant.language.boolean.glsl",
+          "match": "\\b(true|false)\\b"
+        }
+      ]
+    },
+    "qualifiers": {
+      "patterns": [
+        {
           "name": "storage.modifier.glsl",
-          "match": "\\b(const|in|out|inout|uniform|buffer|shared|attribute|varying|flat|smooth|noperspective|centroid|sample)\\b"
+          "match": "\\b(const|in|out|inout|uniform)\\b"
         },
         {
-          "name": "keyword.other.layout.glsl",
-          "match": "\\b(layout)\\b"
+          "name": "keyword.other.interpolation.glsl",
+          "match": "\\b(flat|smooth|centroid)\\b"
         },
         {
           "name": "keyword.other.precision.glsl",
           "match": "\\b(lowp|mediump|highp|precision)\\b"
+        },
+        {
+          "name": "keyword.other.layout.glsl",
+          "match": "\\blayout\\b"
         }
       ]
     },
@@ -57,31 +77,43 @@
       "patterns": [
         {
           "name": "storage.type.glsl",
-          "match": "\\b(void|bool|int|uint|float|double|bvec[234]?|ivec[234]?|uvec[234]?|vec[234]?|dvec[234]?|mat[234](x[234])?|sampler[23]D|samplerCube|sampler2DArray|isampler2D|usampler2D|sampler2DShadow|samplerCubeShadow|sampler3DShadow)\\b"
+          "match": "\\b(void|bool|int|uint|float)\\b"
+        },
+        {
+          "name": "storage.type.glsl",
+          "match": "\\b(bvec[234]|ivec[234]|uvec[234]|vec[234])\\b"
+        },
+        {
+          "name": "storage.type.glsl",
+          "match": "\\b(mat[234](x[234])?)\\b"
+        },
+        {
+          "name": "storage.type.glsl",
+          "match": "\\b(sampler2D|sampler3D|samplerCube|sampler2DArray|sampler2DShadow|samplerCubeShadow|sampler2DArrayShadow|isampler2D|isampler3D|isamplerCube|isampler2DArray|usampler2D|usampler3D|usamplerCube|usampler2DArray)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.glsl",
+          "match": "\\b(radians|degrees|sin|cos|tan|asin|acos|atan|pow|exp|log|exp2|log2|sqrt|inversesqrt|abs|sign|floor|trunc|round|roundEven|ceil|fract|mod|min|max|clamp|mix|step|smoothstep|length|distance|dot|cross|normalize|faceforward|reflect|refract|matrixCompMult|lessThan|lessThanEqual|greaterThan|greaterThanEqual|equal|notEqual|any|all|not|texture|textureProj|textureLod|textureGrad|texelFetch)\\b"
+        },
+        {
+          "name": "variable.language.builtin.glsl",
+          "match": "\\b(gl_Position|gl_FragCoord|gl_FrontFacing|gl_PointSize|gl_InstanceID|gl_VertexID|gl_FragDepth)\\b"
         }
       ]
     },
     "numbers": {
       "patterns": [
         {
+          "name": "constant.numeric.hex.glsl",
+          "match": "\\b0x[0-9A-Fa-f]+u?\\b"
+        },
+        {
           "name": "constant.numeric.glsl",
-          "match": "\\b((0x[0-9A-Fa-f]+)|(\\d+\\.\\d*|\\d*\\.\\d+|\\d+)([eE][+-]?\\d+)?)\\b"
-        }
-      ]
-    },
-    "functions": {
-      "patterns": [
-        {
-          "name": "support.function.builtin.glsl",
-          "match": "\\b(radians|degrees|sin|cos|tan|asin|acos|atan|pow|exp|log|exp2|log2|sqrt|inversesqrt|abs|sign|floor|trunc|round|roundEven|ceil|fract|mod|min|max|clamp|mix|step|smoothstep|length|distance|dot|cross|normalize|faceforward|reflect|refract|matrixCompMult|lessThan|lessThanEqual|greaterThan|greaterThanEqual|equal|notEqual|any|all|not|texture|textureProj|textureLod|textureGrad|texelFetch|imageLoad|imageStore|imageSize)\\b"
-        }
-      ]
-    },
-    "variables": {
-      "patterns": [
-        {
-          "name": "variable.language.builtin.glsl",
-          "match": "\\b(gl_Position|gl_FragCoord|gl_FragColor|gl_FrontFacing|gl_PointSize|gl_InstanceID|gl_VertexID|gl_FragDepth|gl_GlobalInvocationID|gl_LocalInvocationID|gl_WorkGroupID|gl_WorkGroupSize)\\b"
+          "match": "\\b((\\d+\\.\\d*|\\d*\\.\\d+|\\d+)([eE][+-]?\\d+)?[fF]?|\\d+[uU]?)\\b"
         }
       ]
     },
@@ -100,6 +132,5 @@
         }
       ]
     }
-  },
-  "uuid": "f1d0a3b8-a888-4150-8f3e-111111111111"
+  }
 }

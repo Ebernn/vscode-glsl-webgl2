@@ -32,7 +32,7 @@
       {
         "language": "glsl-webgl2",
         "scopeName": "source.glsl-webgl2",
-        "path": "./glsl.tmLanguage.json"
+        "path": "./syntaxes/glsl.tmLanguage.json"
       }
     ],
     "commands": [
