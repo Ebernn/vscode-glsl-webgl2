@@ -1,6 +1,6 @@
 {
-  "name": "glsl-webgl2-lite",
-  "displayName": "GLSL WebGL2 Lite",
+  "name": "vscode-glsl-webgl2",
+  "displayName": "GLSL for WebGL2",
   "version": "0.0.1",
   "publisher": "Ebernn",
   "engines": {
@@ -16,7 +16,8 @@
         "id": "glsl-webgl2",
         "aliases": [
           "GLSL WebGL2",
-          "GLSL WebGL2 Lite"
+          "GLSL ES 3.00",
+          "WebGL2 Shader Language"
         ],
         "extensions": [
           ".glsl",
@@ -31,13 +32,13 @@
     "grammars": [
       {
         "language": "glsl-webgl2",
-        "scopeName": "source.glsl-webgl2",
-        "path": "./syntaxes/glsl.tmLanguage.json"
+        "scopeName": "source.glsl.webgl2",
+        "path": "./syntaxes/glsl.webgl2.tmLanguage.json"
       }
     ],
     "commands": [
       {
-        "command": "glslWebgl2Lite.validateCurrentFile",
+        "command": "glslWebgl2.validate",
         "title": "GLSL WebGL2: Validate Current File"
       }
     ]

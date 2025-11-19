@@ -1,5 +1,5 @@
 {
-  "scopeName": "source.glsl-webgl2",
+  "scopeName": "source.glsl.webgl2",
   "name": "GLSL WebGL2",
   "fileTypes": ["glsl", "vert", "frag", "vs", "fs"],
   "patterns": [

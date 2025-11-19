@@ -52,7 +52,7 @@ function inlineFileWithIncludes(
 ) {
   const abs = path.resolve(filePath);
   if (visited.has(abs)) {
-    outLines.push(`// [glsl-webgl2-lite] cyclic include ignored: ${abs}`);
+    outLines.push(`// [glsl-webgl2] cyclic include ignored: ${abs}`);
     lineMap.push(originDocLine);
     return;
   }
@@ -83,12 +83,12 @@ function inlineFileWithIncludes(
       continue;
     }
 
-    outLines.push(`// [glsl-webgl2-lite] begin include ${incl}`);
+    outLines.push(`// [glsl-webgl2] begin include ${incl}`);
     lineMap.push(originDocLine);
 
     inlineFileWithIncludes(resolved, originDocLine, visited, outLines, lineMap);
 
-    outLines.push(`// [glsl-webgl2-lite] end include ${incl}`);
+    outLines.push(`// [glsl-webgl2] end include ${incl}`);
     lineMap.push(originDocLine);
   }
 }
@@ -124,12 +124,12 @@ function preprocessDocumentWithIncludes(document: vscode.TextDocument): {
       continue;
     }
 
-    outLines.push(`// [glsl-webgl2-lite] begin include ${incl}`);
+    outLines.push(`// [glsl-webgl2] begin include ${incl}`);
     lineMap.push(i);
 
     inlineFileWithIncludes(resolved, i, visited, outLines, lineMap);
 
-    outLines.push(`// [glsl-webgl2-lite] end include ${incl}`);
+    outLines.push(`// [glsl-webgl2] end include ${incl}`);
     lineMap.push(i);
   }
 
@@ -355,18 +355,15 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand(
-      "glslWebgl2Lite.validateCurrentFile",
-      async () => {
-        const editor = vscode.window.activeTextEditor;
-        if (!editor) {
-          vscode.window.showInformationMessage("No active editor.");
-          return;
-        }
-        await validate(editor.document);
-        vscode.window.showInformationMessage("GLSL validation finished.");
+    vscode.commands.registerCommand("glslWebgl2.validate", async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) {
+        vscode.window.showInformationMessage("No active editor.");
+        return;
       }
-    )
+      await validate(editor.document);
+      vscode.window.showInformationMessage("GLSL validation finished.");
+    })
   );
 
   vscode.workspace.textDocuments.forEach(validate);
