@@ -1,17 +1,13 @@
 {
   "name": "glsl-webgl2-lite",
   "displayName": "GLSL WebGL2 Lite",
-  "description": "Minimal, robust GLSL syntax highlighting + WebGL2 autocomplete + #include resolution.",
   "version": "0.0.1",
-  "publisher": "ebernn",
+  "publisher": "Ebernn",
   "engines": {
     "vscode": "^1.80.0"
   },
-  "categories": [
-    "Programming Languages"
-  ],
   "activationEvents": [
-    "onLanguage:glsl-webgl2"
+    "onStartupFinished"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -20,7 +16,7 @@
         "id": "glsl-webgl2",
         "aliases": [
           "GLSL WebGL2",
-          "GLSL"
+          "GLSL WebGL2 Lite"
         ],
         "extensions": [
           ".glsl",
@@ -36,20 +32,27 @@
       {
         "language": "glsl-webgl2",
         "scopeName": "source.glsl-webgl2",
-        "path": "./syntaxes/glsl.tmLanguage.json"
+        "path": "./glsl.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "glslWebgl2Lite.validateCurrentFile",
+        "title": "GLSL WebGL2: Validate Current File"
       }
     ]
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
-    "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./",
-    "test": "echo \"No tests\""
+    "compile": "tsc -p ./"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.80.0",
     "typescript": "^5.0.0",
     "vsce": "^2.15.0"
+  },
+  "dependencies": {
+    "spglsl": "^0.3.1"
   }
 }

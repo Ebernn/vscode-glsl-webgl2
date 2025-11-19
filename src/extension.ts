@@ -1,406 +1,375 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import * as fs from "fs";
+import {
+  spglslAngleCompile,
+  SpglslAngleCompileError,
+  SpglslCompileMode,
+  inspectSpglslAngleCompileResult,
+  GlslInfoLogArray,
+} from "spglsl";
 
+const GLSL_EXTS = [".glsl", ".vert", ".frag", ".vs", ".fs"];
 const INCLUDE_REGEX = /^\s*#\s*include\s+(?:"([^"]+)"|<([^>]+)>|([^\s]+))/;
+
+// --------- small helpers ----------
+
+function isGlslFile(document: vscode.TextDocument): boolean {
+  if (document.uri.scheme !== "file") return false;
+  const ext = path.extname(document.uri.fsPath).toLowerCase();
+  return GLSL_EXTS.includes(ext);
+}
 
 function extractIncludePath(line: string): string | undefined {
   const m = line.match(INCLUDE_REGEX);
   if (!m) return undefined;
-  // capture group 1 = "file", 2 = <file>, 3 = bare path
-  return m[1] || m[2] || m[3];
+  let p = m[1] || m[2] || m[3];
+  if (!p) return undefined;
+  // strip trailing ; / quotes / spaces for bare forms
+  p = p.replace(/[;"'\s]+$/g, "");
+  return p;
 }
 
-function includeRange(
+function resolveIncludePath(baseFile: string, includePath: string): string {
+  const baseDir = path.dirname(baseFile);
+  return path.resolve(baseDir, includePath);
+}
+
+function mapPreLineToOrig(preLine: number, lineMap?: number[]): number {
+  if (!lineMap || preLine < 0 || preLine >= lineMap.length) return preLine;
+  const mapped = lineMap[preLine];
+  return typeof mapped === "number" ? mapped : preLine;
+}
+
+// ---------- INCLUDE PREPROCESSOR WITH LINEMAP ----------
+
+function inlineFileWithIncludes(
+  filePath: string,
+  originDocLine: number,
+  visited: Set<string>,
+  outLines: string[],
+  lineMap: number[]
+) {
+  const abs = path.resolve(filePath);
+  if (visited.has(abs)) {
+    outLines.push(`// [glsl-webgl2-lite] cyclic include ignored: ${abs}`);
+    lineMap.push(originDocLine);
+    return;
+  }
+  visited.add(abs);
+
+  let text: string;
+  try {
+    text = fs.readFileSync(abs, "utf8");
+  } catch {
+    outLines.push(`#error "Included file not found: ${abs}"`);
+    lineMap.push(originDocLine);
+    return;
+  }
+
+  const lines = text.split(/\r?\n/);
+  for (const fileLine of lines) {
+    const incl = extractIncludePath(fileLine);
+    if (!incl) {
+      outLines.push(fileLine);
+      lineMap.push(originDocLine);
+      continue;
+    }
+
+    const resolved = resolveIncludePath(abs, incl);
+    if (!fs.existsSync(resolved)) {
+      outLines.push(`#error "Included file not found: ${incl}"`);
+      lineMap.push(originDocLine);
+      continue;
+    }
+
+    outLines.push(`// [glsl-webgl2-lite] begin include ${incl}`);
+    lineMap.push(originDocLine);
+
+    inlineFileWithIncludes(resolved, originDocLine, visited, outLines, lineMap);
+
+    outLines.push(`// [glsl-webgl2-lite] end include ${incl}`);
+    lineMap.push(originDocLine);
+  }
+}
+
+function preprocessDocumentWithIncludes(document: vscode.TextDocument): {
+  source: string;
+  lineMap: number[];
+} {
+  const visited = new Set<string>();
+  const outLines: string[] = [];
+  const lineMap: number[] = [];
+
+  const isFile = document.uri.scheme === "file";
+  const mainPath = isFile ? document.uri.fsPath : "<memory>";
+  if (isFile) visited.add(path.resolve(mainPath));
+
+  const lines = document.getText().split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const incl = extractIncludePath(line);
+
+    if (!incl || !isFile) {
+      outLines.push(line);
+      lineMap.push(i);
+      continue;
+    }
+
+    const resolved = resolveIncludePath(document.uri.fsPath, incl);
+    if (!fs.existsSync(resolved)) {
+      outLines.push(`#error "Included file not found: ${incl}"`);
+      lineMap.push(i);
+      continue;
+    }
+
+    outLines.push(`// [glsl-webgl2-lite] begin include ${incl}`);
+    lineMap.push(i);
+
+    inlineFileWithIncludes(resolved, i, visited, outLines, lineMap);
+
+    outLines.push(`// [glsl-webgl2-lite] end include ${incl}`);
+    lineMap.push(i);
+  }
+
+  return { source: outLines.join("\n"), lineMap };
+}
+
+// ---------- LOG -> DIAGNOSTICS (with lineMap) ----------
+
+const LOG_LINE_REGEX = /^\s*(ERROR|WARNING)\s*:\s*\d+:(\d+)(?::(\d+))?:(.*)$/i;
+
+function infoLogToDiagnostics(
   document: vscode.TextDocument,
-  lineNumber: number
-): vscode.Range | undefined {
-  const line = document.lineAt(lineNumber);
-  const m = line.text.match(INCLUDE_REGEX);
-  if (!m) return undefined;
+  infoLog?: GlslInfoLogArray,
+  lineMap?: number[]
+): vscode.Diagnostic[] {
+  const diags: vscode.Diagnostic[] = [];
+  if (!infoLog) return diags;
 
-  const matchText = m[1] || m[2] || m[3];
-  const startIndex = line.text.indexOf(matchText);
-  if (startIndex === -1) return undefined;
+  const entries = Array.isArray(infoLog) ? infoLog : [infoLog];
 
-  return new vscode.Range(
-    new vscode.Position(lineNumber, startIndex),
-    new vscode.Position(lineNumber, startIndex + matchText.length)
-  );
+  for (const e of entries) {
+    if (!e) continue;
+
+    const msg = e.message;
+
+    const severityStr = (e.type || "").toString().toLowerCase();
+    const severity = severityStr.includes("warn")
+      ? vscode.DiagnosticSeverity.Warning
+      : vscode.DiagnosticSeverity.Error;
+
+    const lineRaw = e.line;
+    const colRaw = 1;
+
+    const preLine = Math.max(0, Number(lineRaw) - 1);
+    const origLine = mapPreLineToOrig(preLine, lineMap);
+
+    const safeLine = Math.max(0, Math.min(document.lineCount - 1, origLine));
+    const textLine = document.lineAt(safeLine).text;
+
+    const preCol = Math.max(0, Number(colRaw) - 1);
+    const safeCol = Math.max(0, Math.min(textLine.length, preCol));
+
+    const range = new vscode.Range(
+      new vscode.Position(safeLine, safeCol),
+      new vscode.Position(safeLine, textLine.length)
+    );
+
+    diags.push(new vscode.Diagnostic(range, msg, severity));
+  }
+
+  return diags;
 }
 
-function resolveIncludeUri(
+function parseSpglslLogToDiagnostics(
   document: vscode.TextDocument,
-  includePath: string
-): vscode.Uri | undefined {
-  if (document.uri.scheme !== "file") return undefined;
-  const baseDir = path.dirname(document.uri.fsPath);
-  const resolved = path.resolve(baseDir, includePath);
-  return vscode.Uri.file(resolved);
+  log: string,
+  lineMap?: number[]
+): vscode.Diagnostic[] {
+  const diags: vscode.Diagnostic[] = [];
+  if (!log || !log.trim()) return diags;
+
+  const lines = log.split(/\r?\n/);
+
+  for (const line of lines) {
+    const m = line.match(LOG_LINE_REGEX);
+    if (!m) continue;
+
+    const severity =
+      m[1].toUpperCase() === "ERROR"
+        ? vscode.DiagnosticSeverity.Error
+        : vscode.DiagnosticSeverity.Warning;
+
+    const preLine = parseInt(m[2], 10) - 1;
+    const preCol = m[3] ? parseInt(m[3], 10) - 1 : 0;
+
+    const origLine = mapPreLineToOrig(preLine, lineMap);
+
+    if (document.lineCount === 0) continue;
+
+    const safeLine = Math.max(0, Math.min(document.lineCount - 1, origLine));
+    const textLine = document.lineAt(safeLine).text;
+    const safeCol = Math.max(0, Math.min(textLine.length, preCol));
+
+    const message = m[4].trim();
+
+    const range = new vscode.Range(
+      new vscode.Position(safeLine, safeCol),
+      new vscode.Position(safeLine, textLine.length)
+    );
+
+    diags.push(new vscode.Diagnostic(range, message, severity));
+  }
+
+  return diags;
 }
 
-// --- Built-in keyword and function lists for WebGL2 ---
+// ---------- spglsl runner ----------
 
-const KEYWORDS = [
-  "const",
-  "in",
-  "out",
-  "inout",
-  "uniform",
-  "buffer",
-  "shared",
-  "layout",
-  "flat",
-  "smooth",
-  "noperspective",
-  "centroid",
-  "sample",
-  "lowp",
-  "mediump",
-  "highp",
-  "precision",
-  "if",
-  "else",
-  "for",
-  "while",
-  "do",
-  "switch",
-  "case",
-  "default",
-  "break",
-  "continue",
-  "return",
-  "discard",
-];
+async function runSpglslOnDocument(
+  document: vscode.TextDocument
+): Promise<vscode.Diagnostic[]> {
+  if (!isGlslFile(document)) return [];
 
-const TYPES = [
-  "void",
-  "bool",
-  "int",
-  "uint",
-  "float",
-  "double",
-  "bvec2",
-  "bvec3",
-  "bvec4",
-  "ivec2",
-  "ivec3",
-  "ivec4",
-  "uvec2",
-  "uvec3",
-  "uvec4",
-  "vec2",
-  "vec3",
-  "vec4",
-  "dvec2",
-  "dvec3",
-  "dvec4",
-  "mat2",
-  "mat3",
-  "mat4",
-  "mat2x3",
-  "mat3x2",
-  "mat2x4",
-  "mat4x2",
-  "mat3x4",
-  "mat4x3",
-  "sampler2D",
-  "sampler3D",
-  "samplerCube",
-  "sampler2DArray",
-  "samplerCubeArray",
-  "isampler2D",
-  "isampler3D",
-  "isamplerCube",
-  "usampler2D",
-  "usampler3D",
-  "usamplerCube",
-  "sampler2DShadow",
-  "samplerCubeShadow",
-];
+  const mainFilePath =
+    document.uri.scheme === "file" ? document.uri.fsPath : "<memory>";
+  const cwd =
+    document.uri.scheme === "file" ? path.dirname(mainFilePath) : process.cwd();
 
-const BUILTIN_FUNCTIONS = [
-  "radians",
-  "degrees",
-  "sin",
-  "cos",
-  "tan",
-  "asin",
-  "acos",
-  "atan",
-  "pow",
-  "exp",
-  "log",
-  "exp2",
-  "log2",
-  "sqrt",
-  "inversesqrt",
-  "abs",
-  "sign",
-  "floor",
-  "trunc",
-  "round",
-  "roundEven",
-  "ceil",
-  "fract",
-  "mod",
-  "min",
-  "max",
-  "clamp",
-  "mix",
-  "step",
-  "smoothstep",
-  "length",
-  "distance",
-  "dot",
-  "cross",
-  "normalize",
-  "faceforward",
-  "reflect",
-  "refract",
-  "matrixCompMult",
-  "lessThan",
-  "lessThanEqual",
-  "greaterThan",
-  "greaterThanEqual",
-  "equal",
-  "notEqual",
-  "any",
-  "all",
-  "not",
-  "texture",
-  "textureProj",
-  "textureLod",
-  "textureGrad",
-  "texelFetch",
-  "imageLoad",
-  "imageStore",
-  "imageSize",
-];
+  const { source, lineMap } = preprocessDocumentWithIncludes(document);
 
-const BUILTIN_VARIABLES = [
-  "gl_Position",
-  "gl_FragCoord",
-  "gl_FragColor",
-  "gl_FrontFacing",
-  "gl_PointSize",
-  "gl_InstanceID",
-  "gl_VertexID",
-  "gl_FragDepth",
-  "gl_GlobalInvocationID",
-  "gl_LocalInvocationID",
-  "gl_WorkGroupID",
-  "gl_WorkGroupSize",
-];
+  let hadError = false;
+  let infoLog: GlslInfoLogArray | null = null;
+  let textLog = "";
 
-export function activate(context: vscode.ExtensionContext) {
-  const selector: vscode.DocumentSelector = {
-    language: "glsl-webgl2",
-    scheme: "file",
-  };
+  try {
+    const result = await spglslAngleCompile({
+      mainFilePath,
+      mainSourceCode: source,
+      cwd,
+      compileMode: SpglslCompileMode.Validate,
+      minify: false,
+      mangle: false,
+      beautify: false,
+    });
 
-  const diagnostics =
-    vscode.languages.createDiagnosticCollection("glsl-webgl2");
-  context.subscriptions.push(diagnostics);
+    infoLog = result.infoLog;
+    textLog = inspectSpglslAngleCompileResult(result);
+    hadError = !result.valid;
+  } catch (err) {
+    if (err instanceof SpglslAngleCompileError) {
+      const r = err.spglslResult;
+      infoLog = r.infoLog;
+      textLog = inspectSpglslAngleCompileResult(r);
+      hadError = true;
+    } else {
+      console.error("spglslAngleCompile error:", err);
+      const diag = new vscode.Diagnostic(
+        new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 0)),
+        `spglslAngleCompile crashed: ${String(err)}`,
+        vscode.DiagnosticSeverity.Error
+      );
+      return [diag];
+    }
+  }
 
-  function updateDiagnostics(document: vscode.TextDocument) {
-    if (document.languageId !== "glsl-webgl2") return;
+  let diags = infoLogToDiagnostics(document, infoLog, lineMap);
+  if (diags.length > 0) return diags;
 
-    const diags: vscode.Diagnostic[] = [];
+  diags = parseSpglslLogToDiagnostics(document, textLog, lineMap);
+  if (diags.length > 0) return diags;
 
+  if (hadError) {
+    const msg =
+      textLog && textLog.trim().length > 0
+        ? `GLSL validation failed:\n${textLog}`
+        : "GLSL validation failed but no precise location was parsed.";
+    return [
+      new vscode.Diagnostic(
+        new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 0)),
+        msg,
+        vscode.DiagnosticSeverity.Error
+      ),
+    ];
+  }
+
+  return [];
+}
+
+// ---------- VSCode diagnostics wiring ----------
+
+async function updateDiagnostics(
+  document: vscode.TextDocument,
+  collection: vscode.DiagnosticCollection
+) {
+  if (!isGlslFile(document)) {
+    collection.set(document.uri, []);
+    return;
+  }
+
+  const diags: vscode.Diagnostic[] = [];
+
+  // Missing include warnings on the ORIGINAL doc
+  if (document.uri.scheme === "file") {
     for (let i = 0; i < document.lineCount; i++) {
       const line = document.lineAt(i).text;
-      const includePath = extractIncludePath(line);
-      if (!includePath) continue;
+      const incl = extractIncludePath(line);
+      if (!incl) continue;
 
-      const uri = resolveIncludeUri(document, includePath);
-      if (!uri) continue;
-
-      if (!fs.existsSync(uri.fsPath)) {
-        const range =
-          includeRange(document, i) ??
-          new vscode.Range(
-            new vscode.Position(i, 0),
-            new vscode.Position(i, line.length)
-          );
+      const resolved = resolveIncludePath(document.uri.fsPath, incl);
+      if (!fs.existsSync(resolved)) {
+        const range = new vscode.Range(
+          new vscode.Position(i, 0),
+          new vscode.Position(i, line.length)
+        );
         diags.push(
           new vscode.Diagnostic(
             range,
-            `Included file not found: ${includePath}`,
+            `Included file not found: ${incl}`,
             vscode.DiagnosticSeverity.Warning
           )
         );
       }
     }
-
-    diagnostics.set(document.uri, diags);
   }
 
-  // Initial + change diagnostics
+  const spglslDiags = await runSpglslOnDocument(document);
+  diags.push(...spglslDiags);
+
+  collection.set(document.uri, diags);
+}
+
+export function activate(context: vscode.ExtensionContext) {
+  const collection = vscode.languages.createDiagnosticCollection("glsl-webgl2");
+  context.subscriptions.push(collection);
+
+  const validate = (doc: vscode.TextDocument) =>
+    updateDiagnostics(doc, collection);
+
   context.subscriptions.push(
-    vscode.workspace.onDidOpenTextDocument(updateDiagnostics),
-    vscode.workspace.onDidSaveTextDocument(updateDiagnostics),
-    vscode.workspace.onDidChangeTextDocument((e) =>
-      updateDiagnostics(e.document)
+    vscode.workspace.onDidOpenTextDocument(validate),
+    vscode.workspace.onDidChangeTextDocument((e) => validate(e.document)),
+    vscode.workspace.onDidSaveTextDocument(validate)
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "glslWebgl2Lite.validateCurrentFile",
+      async () => {
+        const editor = vscode.window.activeTextEditor;
+        if (!editor) {
+          vscode.window.showInformationMessage("No active editor.");
+          return;
+        }
+        await validate(editor.document);
+        vscode.window.showInformationMessage("GLSL validation finished.");
+      }
     )
   );
 
-  // --- Completion Provider ---
-  const completionProvider = vscode.languages.registerCompletionItemProvider(
-    selector,
-    {
-      provideCompletionItems(
-        document: vscode.TextDocument,
-        position: vscode.Position
-      ) {
-        const line = document.lineAt(position.line).text;
-
-        // If we are on a #include line, suggest file paths in the current directory
-        if (/^\s*#\s*include\b/.test(line)) {
-          const includePath = extractIncludePath(line) || "";
-          const items: vscode.CompletionItem[] = [];
-
-          if (document.uri.scheme === "file") {
-            const baseDir = path.dirname(document.uri.fsPath);
-            let prefixDir = includePath;
-            let prefixFile = "";
-
-            // split path into directory + partial file part
-            const lastSlash = includePath.lastIndexOf("/");
-            if (lastSlash !== -1) {
-              prefixDir = includePath.slice(0, lastSlash);
-              prefixFile = includePath.slice(lastSlash + 1);
-            } else {
-              prefixDir = ".";
-              prefixFile = includePath;
-            }
-
-            const absDir = path.resolve(baseDir, prefixDir);
-            if (fs.existsSync(absDir) && fs.statSync(absDir).isDirectory()) {
-              const files = fs.readdirSync(absDir);
-              for (const f of files) {
-                const full = path.join(absDir, f);
-                const stat = fs.statSync(full);
-                if (stat.isDirectory()) continue;
-                if (!/\.(glsl|vert|frag|vs|fs)$/i.test(f)) continue;
-                if (prefixFile && !f.startsWith(prefixFile)) continue;
-
-                const relativePath =
-                  prefixDir === "." ? f : `${prefixDir}/${f}`;
-
-                const item = new vscode.CompletionItem(
-                  relativePath,
-                  vscode.CompletionItemKind.File
-                );
-                item.insertText = relativePath;
-                items.push(item);
-              }
-            }
-          }
-
-          return items;
-        }
-
-        // Normal GLSL completions
-        const result: vscode.CompletionItem[] = [];
-
-        for (const k of KEYWORDS) {
-          const item = new vscode.CompletionItem(
-            k,
-            vscode.CompletionItemKind.Keyword
-          );
-          result.push(item);
-        }
-        for (const t of TYPES) {
-          const item = new vscode.CompletionItem(
-            t,
-            vscode.CompletionItemKind.Keyword
-          );
-          result.push(item);
-        }
-        for (const fn of BUILTIN_FUNCTIONS) {
-          const item = new vscode.CompletionItem(
-            fn,
-            vscode.CompletionItemKind.Function
-          );
-          item.insertText = new vscode.SnippetString(`${fn}($0)`);
-          result.push(item);
-        }
-        for (const v of BUILTIN_VARIABLES) {
-          const item = new vscode.CompletionItem(
-            v,
-            vscode.CompletionItemKind.Variable
-          );
-          result.push(item);
-        }
-
-        return result;
-      },
-    },
-    ".",
-    "_",
-    "g",
-    "v",
-    "f",
-    "s" // trigger characters (you can tweak)
-  );
-
-  context.subscriptions.push(completionProvider);
-
-  // --- Definition Provider for #include (Ctrl+click to open) ---
-  const definitionProvider = vscode.languages.registerDefinitionProvider(
-    selector,
-    {
-      provideDefinition(
-        document: vscode.TextDocument,
-        position: vscode.Position
-      ): vscode.Definition | undefined {
-        const line = document.lineAt(position.line).text;
-        const includePath = extractIncludePath(line);
-        if (!includePath) return;
-
-        const range = includeRange(document, position.line);
-        if (!range || !range.contains(position)) return;
-
-        const uri = resolveIncludeUri(document, includePath);
-        if (!uri || !fs.existsSync(uri.fsPath)) return;
-
-        return new vscode.Location(uri, new vscode.Position(0, 0));
-      },
-    }
-  );
-
-  context.subscriptions.push(definitionProvider);
-
-  // --- DocumentLink Provider for clickable includes ---
-  const linkProvider = vscode.languages.registerDocumentLinkProvider(selector, {
-    provideDocumentLinks(document: vscode.TextDocument) {
-      const links: vscode.DocumentLink[] = [];
-
-      for (let i = 0; i < document.lineCount; i++) {
-        const line = document.lineAt(i).text;
-        const includePath = extractIncludePath(line);
-        if (!includePath) continue;
-
-        const range = includeRange(document, i);
-        const target = resolveIncludeUri(document, includePath);
-        if (!range || !target) continue;
-
-        if (!fs.existsSync(target.fsPath)) {
-          // still provide the link, but it'll open an empty editor / new file
-        }
-
-        const link = new vscode.DocumentLink(range, target);
-        links.push(link);
-      }
-
-      return links;
-    },
-  });
-
-  context.subscriptions.push(linkProvider);
+  vscode.workspace.textDocuments.forEach(validate);
 }
 
-export function deactivate() {
-  // nothing special
-}
+export function deactivate() {}
